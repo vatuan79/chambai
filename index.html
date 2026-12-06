@@ -1140,17 +1140,31 @@ async function pairBack(t, bk, r){
   t.backs = (t.backs || []).filter(x => x.id !== bk.id);
 }
 const nameSim = (a, b) => { a = norm(a); b = norm(b); if (!a || !b) return 0; return 1 - lev(a, b) / Math.max(a.length, b.length); };
-async function autoPairBacks(t){   // after names are read: match each pending back to a front by mã đề + name
-  let n = 0;
-  for (const bk of (t.backs || []).slice()) {
-    if (!bk.name) continue;
-    const pool = backFree(t).filter(r => r.name);
-    const sameMade = pool.filter(r => r.made === bk.made);
-    let best = null, bs = 0;
-    for (const r of (sameMade.length ? sameMade : pool)) { const v = nameSim(bk.name, r.name); if (v > bs) { bs = v; best = r; } }
-    if (best && bs >= 0.75) { await pairBack(t, bk, best); n++; }
+function markBackWarn(t){ t.results.forEach(r => { if (r.back && r.back.name && r.name) r.back.warn = nameSim(r.back.name, r.name) < 0.7; }); }
+async function unpairWrong(t){   // detach back pages whose written name does not match the front
+  markBackWarn(t); let n = 0;
+  for (const r of t.results) {
+    if (!r.back || !r.back.warn || (r.essay && r.essay.by === 'teacher')) continue;
+    const ph = (await getPhotos(r.id)) || []; const id = 'bk' + uid();
+    await putPhotos(id, ph); await delPhotos(r.id);
+    t.backs = t.backs || []; t.backs.push({ id, made: r.back.made, nameImg: r.back.nameImg, name: r.back.name, time: Date.now() + n });
+    r.back = null; r.essay = undefined; n++;
   }
-  save(); return n;
+  return n;
+}
+async function autoPairBacks(t){   // after names are read: best global match of pending backs to fronts by name (+ mã đề)
+  const pairs = [];
+  for (const bk of (t.backs || [])) { if (!bk.name) continue;
+    for (const r of backFree(t)) { if (!r.name) continue; const v = nameSim(bk.name, r.name) + (r.made === bk.made ? 0.05 : 0); if (v >= 0.75) pairs.push([v, bk, r]); } }
+  pairs.sort((a, b) => b[0] - a[0]);
+  const usedB = new Set(), usedR = new Set(); let n = 0;
+  for (const [v, bk, r] of pairs) { if (usedB.has(bk.id) || usedR.has(r.id)) continue; usedB.add(bk.id); usedR.add(r.id); await pairBack(t, bk, r); n++; }
+  markBackWarn(t); save(); return n;
+}
+async function repairBacks(){
+  const t = curTest(); const a = await unpairWrong(t); const b = await autoPairBacks(t); save(); render();
+  const left = (t.backs || []).length;
+  toast(`Đã gỡ ${a} trang ghép nhầm, ghép lại ${b} trang theo tên.` + (left ? ` Còn ${left} trang chưa ghép — chọn tay ở mục "Mặt tự luận chưa ghép".` : ''), 6000);
 }
 async function pairBacksByOrder(t){
   const free = backFree(t).sort((a, b) => a.time - b.time), bks = (t.backs || []).slice().sort((a, b) => a.time - b.time);
@@ -1376,6 +1390,7 @@ function renderResults(){
   if (resView === 'list') {
     const sorted = rows.slice().sort(resSort === 'score' ? (a, b) => (b.total || 0) - (a.total || 0) : (a, b) => nameSortKey(a.name).localeCompare(nameSortKey(b.name), 'vi'));
     h += `<div class="card" style="padding:6px 8px"><div class="row" style="justify-content:flex-end;padding:4px 4px 0"><span class="muted">Sắp xếp:</span><button class="btn sm ${resSort === 'name' ? '' : 'sec'}" onclick="resSort='name';render()">Tên</button><button class="btn sm ${resSort === 'score' ? '' : 'sec'}" onclick="resSort='score';render()">Điểm</button></div>
+      ${t.results.some(r => r.back && r.back.warn) ? `<div class="warnbox" style="margin:4px 0 8px">⚠️ Có ${t.results.filter(r => r.back && r.back.warn).length} bài bị ghép nhầm mặt tự luận (tên mặt sau khác mặt trước).<br><button class="btn sm" style="margin-top:6px" onclick="repairBacks()">🔁 Ghép lại theo tên</button></div>` : ''}
       <div class="muted" style="padding:2px 4px">Chạm vào tên để xem điểm, ảnh bài làm (có đánh dấu đúng/sai) và tải ảnh.</div>
       <table><tr><th>Họ tên</th><th class="num">TN</th>${t.essay.on ? '<th class="num">TL</th>' : ''}<th class="num">Tổng</th></tr>
       ${sorted.map(r => `<tr class="click" onclick="openResult('${r.id}')"><td>${r.name ? esc(r.name) : (r.nameImg ? `<img class="namethumb" src="${r.nameImg}">` : '—')}<div class="muted" style="font-size:11.5px">đề ${esc(r.made)}${Object.keys(r.marks || {}).some(q => markNeedsReview(t, r, +q)) ? ' · <span style="color:var(--warn)">⚠️ cần xem câu tô 2 ô</span>' : ''}${r.back && (r.back.warn || r.back.madeMismatch) ? ` · <span style="color:var(--bad)">⚠️ mặt tự luận ${r.back.warn ? 'ghi tên “' + esc(r.back.name) + '”' : 'tô mã ' + esc(r.back.made)} — kiểm tra</span>` : ''}</div></td><td class="num">${fmt(r.tn)}</td>${t.essay.on ? `<td class="num">${r.tl == null ? '<span class="pill warn">chưa</span>' : fmt(r.tl)}</td>` : ''}<td class="num"><b>${fmt(r.total)}</b></td></tr>`).join('')}</table></div>`;
@@ -1518,8 +1533,7 @@ async function bulkAI(){
         else if (nm && !t.results.find(y => y !== x.r && norm(y.name) === norm(nm))) { x.r.name = nm; okN++; } });
       save();
     }
-    if ((t.backs || []).length) { setBulk('Đang ghép mặt tự luận theo tên…'); await autoPairBacks(t); }
-    t.results.forEach(r => { if (r.back && r.back.name && r.name) { const a = norm(r.back.name), b = norm(r.name); r.back.warn = 1 - lev(a, b) / Math.max(a.length, b.length, 1) < 0.7; } });
+    setBulk('Đang ghép mặt tự luận theo tên…'); await unpairWrong(t); await autoPairBacks(t);
     save();
     // essays: one request per student
     const ess = t.results.filter(r => grade(t, r).tlPending && r.essay && r.essay.photos);
