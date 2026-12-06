@@ -1469,12 +1469,25 @@ async function downloadAllSheets(){
   download(new Blob([blob], { type: 'application/zip' }), `AnhBaiLam_${safeName(t.name)}.zip`);
   toast(`Đã tải ${rows.length} ảnh bài làm`);
 }
+// Nút Back của điện thoại: đóng cửa sổ đang mở thay vì thoát app
+(function(){
+  let skip = 0, byPop = false;
+  new MutationObserver(ms => ms.forEach(m => {
+    m.addedNodes.forEach(n => { if (n.classList && n.classList.contains('modal')) history.pushState({ modal: 1 }, ''); });
+    m.removedNodes.forEach(n => { if (n.classList && n.classList.contains('modal')) { if (byPop) byPop = false; else { skip++; history.back(); } } });
+  })).observe(document.body, { childList: true });
+  addEventListener('popstate', () => {
+    if (skip) { skip--; return; }
+    const ms = document.querySelectorAll('body > .modal'); if (ms.length) { byPop = true; ms[ms.length - 1].remove(); }
+  });
+})();
 async function showSheet(id){
   const t = curTest(), r = t.results.find(x => x.id === id); if (!r) return;
   const out = await renderSheet(t, r); if (!out) { toast('Không còn ảnh bài làm của bài này'); return; }
   const m = document.createElement('div'); m.className = 'modal'; m.style.alignItems = 'stretch';
   m.innerHTML = `<div class="sheet" style="border-radius:0;max-height:100vh;height:100vh;display:flex;flex-direction:column;padding:10px">
-    <div class="row"><b class="grow">${esc(r.name || '(chưa có tên)')} · mã ${esc(r.made)}</b><button class="btn sm sec" data-x="zoom">🔍 Phóng to</button><button class="btn sm" data-x="save">⬇️ Lưu ảnh</button><button class="btn sm sec" data-x="close">Đóng</button></div>
+    <div class="row" style="flex-wrap:wrap;gap:6px"><button class="btn" data-x="close" style="font-weight:700">← Quay lại</button><button class="btn sm sec" data-x="zoom">🔍 Phóng to</button><button class="btn sm" data-x="save">⬇️ Lưu ảnh</button></div>
+    <b style="margin-top:6px">${esc(r.name || '(chưa có tên)')} · mã ${esc(r.made)}</b>
     <div class="muted" style="margin:4px 0">🟩 tô đúng · 🟥 tô sai · 🟧 tô 2 ô · ⭕ xanh dương = đáp án đúng</div>
     <div style="flex:1;overflow:auto;border:1px solid var(--line);border-radius:8px;background:#ddd"><img id="sheetImg" src="${out}" style="width:100%;display:block"></div></div>`;
   m.addEventListener('click', e => {
