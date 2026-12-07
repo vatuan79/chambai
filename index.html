@@ -1748,7 +1748,7 @@ function renderTestEditor(){
         <div class="muted" style="margin-top:6px">Chụp trang đề + đáp án/hướng dẫn chấm phần tự luận (nhiều trang, nhiều mã đề cùng lúc đều được). AI tự điền tên câu, điểm và hướng dẫn chấm — thầy kiểm tra lại.</div>
         ${essayKeyBusy ? `<div class="aibox"><span class="spin"></span> AI đang đọc đáp án tự luận… <span id="aiProg" class="muted">${esc(aiProgress)}</span><div style="margin-top:6px"><button class="btn sm red" onclick="cancelAI()">Huỷ</button></div></div>` : ''}</div>
       <label class="row" style="gap:8px;margin-top:8px"><input type="checkbox" ${es.perMade ? 'checked' : ''} onchange="syncEditor();editing.essay.perMade=this.checked;render()" style="width:20px;height:20px"> Đề tự luận <b>khác nhau theo mã đề</b></label>
-      ${es.perMade ? '<div class="muted">App lấy mã đề học sinh tô ở mặt trắc nghiệm để chấm tự luận theo đúng đề đó.</div>' : ''}
+      ${es.perMade ? '<div class="muted">App lấy mã đề học sinh tô ở mặt trắc nghiệm để chấm tự luận theo đúng đề đó.</div>' + renderStrayCodes() : ''}
       ${es.items.map((it, i) => `<div class="essayitem"><div class="row"><div class="grow"><label class="f" style="margin-top:0">Tên câu</label><input type="text" data-el="${i}" value="${esc(it.label)}"></div><div style="width:90px"><label class="f" style="margin-top:0">Điểm tối đa</label><input type="number" step="0.25" min="0" data-ex="${i}" value="${it.max}" inputmode="decimal"></div></div>
         ${es.perMade ? editing.keysList.filter(k => k.made).map(k => `<label class="f">Mã đề <b>${esc(k.made)}</b> — đề bài + đáp án / hướng dẫn chấm</label><textarea data-erm="${i}" data-made="${esc(k.made)}" style="min-height:90px">${esc((it.rubricByMade || {})[k.made] || '')}</textarea>`).join('') || '<div class="warnbox">Hãy nhập mã đề ở phần trắc nghiệm trước.</div>'
           : `<label class="f">Đề bài + đáp án / hướng dẫn chấm (dùng chung mọi mã đề)</label><textarea data-er="${i}" style="min-height:110px" placeholder="VD: Write a paragraph (120–150 words) about the benefits of volunteering.&#10;- Nội dung, ý (1đ)&#10;- Từ vựng, ngữ pháp (0,5đ)&#10;- Tổ chức đoạn văn (0,5đ)">${esc(it.rubric)}</textarea>`}
@@ -1798,6 +1798,26 @@ function saveTest(){
   if (i >= 0) DB.tests[i] = obj; else DB.tests.push(obj);
   DB.cur = obj.id; editing = null; save(); toast('Đã lưu bài kiểm tra'); tab = 'scan'; render();
 }
+function tnCodes(){ return editing.keysList.filter(k => k.made && parseKey(k.text).length).map(k => k.made); }
+function strayEssayCodes(){
+  const good = new Set(tnCodes()), out = new Set();
+  editing.essay.items.forEach(it => Object.keys(it.rubricByMade || {}).forEach(c => { if (!good.has(c) && String(it.rubricByMade[c] || '').trim()) out.add(c); }));
+  return [...out];
+}
+function renderStrayCodes(){
+  const st = strayEssayCodes(), good = tnCodes(); if (!st.length || !good.length) return '';
+  return `<div class="warnbox" style="margin-top:8px">⚠️ Đáp án tự luận đang nằm ở ${st.map(c => '<b>mã đề ' + esc(c) + '</b>').join(', ')} — không trùng mã đề trắc nghiệm (${good.map(esc).join(', ')}), nên app <b>không dùng được</b> khi chấm. Chọn mã đúng cho từng phần:
+    ${st.map(c => { const sample = (editing.essay.items.map(it => (it.rubricByMade || {})[c]).find(Boolean) || '').replace(/\s+/g, ' ').slice(0, 70);
+      return `<div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px"><span>Mã <b>${esc(c)}</b> <span class="muted">(“${esc(sample)}…”)</span> là mã</span><select id="stray_${esc(c)}">${good.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join('')}</select><button class="btn sm" onclick="remapEssayCode('${esc(c)}', $('#stray_${esc(c)}').value)">Chuyển</button></div>`; }).join('')}</div>`;
+}
+function remapEssayCode(from, to){
+  syncEditor();
+  const clash = editing.essay.items.some(it => String((it.rubricByMade || {})[to] || '').trim());
+  if (clash && !confirm(`Mã đề ${to} đã có đáp án tự luận. Thay bằng đáp án đang ở mã ${from}?`)) return;
+  editing.essay.items.forEach(it => { it.rubricByMade = it.rubricByMade || {}; if (it.rubricByMade[from] != null) { it.rubricByMade[to] = it.rubricByMade[from]; delete it.rubricByMade[from]; } });
+  editing.keysList = editing.keysList.filter(k => !(k.made === from && !parseKey(k.text).length));
+  render(); toast(`Đã chuyển đáp án tự luận mã ${from} → mã ${to}. Nhớ bấm Lưu bài kiểm tra.`, 4000);
+}
 // ---------- answer-key import ----------
 let keyImportBusy = false, essayKeyBusy = false;
 $('#fileEssayKey').addEventListener('change', async e => {
@@ -1824,7 +1844,7 @@ Chỉ trả về JSON: {"versions":[{"made":"","items":[{"label":"Câu 17","max"
         const rb = {}; withMade.forEach(v => { if (v.items[i]) rb[String(v.made).replace(/\D/g, '')] = String(v.items[i].rubric || ''); });
         return { label: String(b.label || 'Câu ' + (i + 1)), max: +String(b.max).replace(',', '.') || 0, rubric: '', rubricByMade: rb };
       });
-      withMade.forEach(v => { const c = String(v.made).replace(/\D/g, ''); if (c && !editing.keysList.find(k => k.made === c)) editing.keysList.push({ made: c, text: '' }); });
+      // mã đề lạ (VD AI đọc "Đề 1", "Đề 2") không tạo mã trắc nghiệm mới — thầy cô chọn mã đúng ở khung báo bên dưới
     } else {
       const v = withMade[0] || vs[0];
       es.perMade = false;
