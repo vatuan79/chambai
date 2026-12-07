@@ -1541,9 +1541,21 @@ async function regradeAllEssays(){
   rs.forEach(r => { r.essay.graded = false; r.essay.by = ''; r.essay.overall = ''; (r.essay.items || []).forEach(it => { it.score = ''; it.comment = ''; }); });
   save(); render(); bulkAI();
 }
+// ===== Giữ màn hình sáng =====
+let awakeLock = null;
+async function updateAwake(){
+  const want = document.visibilityState === 'visible' && (DB.settings.keepAwake !== false || bulkBusy);
+  try {
+    if (want && !awakeLock && navigator.wakeLock) { awakeLock = await navigator.wakeLock.request('screen'); awakeLock.addEventListener('release', () => { awakeLock = null; }); }
+    else if (!want && awakeLock) { const l = awakeLock; awakeLock = null; await l.release(); }
+  } catch (e) { awakeLock = null; }
+}
+document.addEventListener('visibilitychange', updateAwake);
+['click', 'touchstart'].forEach(ev => document.addEventListener(ev, () => { if (!awakeLock) updateAwake(); }, { passive: true }));
+setTimeout(updateAwake, 500);
 async function bulkAI(){
   const t = curTest(); if (!aiReady()) { toast('Chưa nhập khóa Gemini (tab Cài đặt)'); return; }
-  bulkBusy = true; bulkStop = false; render();
+  bulkBusy = true; bulkStop = false; render(); updateAwake();
   let okN = 0, okE = 0, fail = null;
   try {
     // names: 15 per request
@@ -1573,7 +1585,7 @@ async function bulkAI(){
       okE++; save();
     }
   } catch (e) { fail = aiMsg(e); }
-  bulkBusy = false; setBulk(''); save(); render();
+  bulkBusy = false; setBulk(''); save(); render(); updateAwake();
   const msg = [okN ? `đọc ${okN} tên` : '', okE ? `chấm ${okE} bài tự luận` : ''].filter(Boolean).join(', ');
   toast((msg ? 'AI đã ' + msg + '. ' : '') + (fail ? fail + ' Bấm lại để làm tiếp phần còn lại.' : (msg ? '' : 'Không có gì cần đọc.')), 5000);
 }
@@ -2041,6 +2053,9 @@ function renderSettings(){
   const s = DB.settings;
   return `${!isStandalone() ? `<div class="card"><h2>📲 Cài app lên điện thoại</h2>
       ${deferredInstall ? `<button class="btn big" onclick="installApp()">📲 Cài “Chấm Bài” vào màn hình chính</button>` : `<div class="muted">Mở trang này bằng Chrome → bấm dấu <b>⋮</b> góc trên → <b>“Cài đặt ứng dụng”</b> (hoặc “Thêm vào màn hình chính”). App sẽ có icon riêng như app thường.</div>`}</div>` : ''}
+    <div class="card"><h2>☀️ Màn hình</h2>
+    <label class="row" style="gap:8px"><input type="checkbox" ${s.keepAwake !== false ? 'checked' : ''} onchange="DB.settings.keepAwake=this.checked;save();updateAwake();toast(this.checked?'Màn hình sẽ luôn sáng khi mở app':'Màn hình tắt theo cài đặt điện thoại')" style="width:20px;height:20px"> Giữ màn hình luôn sáng khi đang mở app Chấm Bài</label>
+    <div class="muted" style="margin-top:4px">Khi AI đang đọc tên / chấm tự luận, màn hình luôn được giữ sáng dù tắt ô này. Thoát app thì màn hình tắt bình thường.</div></div>
     <div class="card"><h2>🤖 AI đọc chữ viết tay (Google Gemini)</h2>
     <div class="muted">Dùng để đọc tên học sinh và chấm phần tự luận. Cần có mạng khi dùng AI; phần trắc nghiệm vẫn chấm được khi không có mạng.</div>
     <label class="f">Khóa API Gemini</label>
